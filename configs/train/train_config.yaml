@@ -1,0 +1,10 @@
+# Shared starting configuration for all five folds.
+# Load via model.train(cfg="train_config.yaml", data=..., ...).
+# Reload the same initial model weights independently for every fold.
+task: segment
+epochs: 100
+patience: 20
+imgsz: 512
+batch: 8
+seed: 42
+deterministic: true
