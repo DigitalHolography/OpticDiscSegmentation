@@ -8,7 +8,7 @@ This repository provides an **optic disc** segmentation and calibration pipeline
 
 ## Expériences de segmentation
 
-Sous Windows x64, installer Python 3.12 et uv, puis lancer depuis le dépôt :
+Sous Windows x64 ou Linux x86_64, installer Python 3.12 et uv, puis lancer depuis le dépôt :
 
 ```shell
 uv sync --locked

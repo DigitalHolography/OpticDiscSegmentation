@@ -22,4 +22,16 @@ torch = { index = "pytorch-cu132" }
 torchvision = { index = "pytorch-cu132" }
 
 [tool.uv]
-environments = ["sys_platform == 'win32' and platform_machine == 'AMD64'"]
+environments = [
+    "sys_platform == 'win32' and platform_machine == 'AMD64'",
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
+]
+
+# Read by Pylance/Pyright: resolve imports from the project venv and src/ layout
+[tool.pyright]
+venvPath = "."
+venv = ".venv"
+extraPaths = ["src"]
+include = ["src", "notebooks"]
+exclude = ["**/__pycache__", ".venv", "runs", "datasets"]
+typeCheckingMode = "basic"
