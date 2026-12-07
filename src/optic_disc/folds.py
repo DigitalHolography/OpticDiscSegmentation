@@ -97,8 +97,8 @@ def prepare_folds(dataset, source, n_folds=5, seed=42, trials=2000, *, root=ROOT
     with source.open(encoding="utf-8-sig", newline="") as stream:
         reader = csv.DictReader(stream)
         fields = reader.fieldnames or []
-        if not {"PATIENT", "NAME", "SIDE", "Matthis CHECK"}.issubset(fields):
-            raise ValueError("CSV requires PATIENT, NAME, SIDE and Matthis CHECK.")
+        if not {"PATIENT", "NAME", "SIDE", "LABEL_STATE"}.issubset(fields):
+            raise ValueError("CSV requires PATIENT, NAME, SIDE and LABEL_STATE.")
         if len(fields) != len(set(fields)):
             raise ValueError("Duplicate CSV column names.")
         rows = list(reader)
@@ -114,8 +114,8 @@ def prepare_folds(dataset, source, n_folds=5, seed=42, trials=2000, *, root=ROOT
         name = row["NAME"].strip()
         if not patient or side not in {"L", "R"}:
             raise ValueError(f"Line {line}: invalid patient or eye side.")
-        if row["Matthis CHECK"].strip().lower() != "done":
-            raise ValueError(f"Line {line}: only reviewed done images are allowed.")
+        if row["LABEL_STATE"].strip().upper() != "DONE":
+            raise ValueError(f"Line {line}: LABEL_STATE must be DONE.")
         if not name or name in {".", ".."} or any(c in name for c in ("/", chr(92), ":")):
             raise ValueError(f"Line {line}: invalid image filename.")
         if name.casefold() in seen_names or (patient, side) in seen_eyes:
