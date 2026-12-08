@@ -29,8 +29,14 @@ def _read_histories(run_dir, folds):
         if missing:
             raise ValueError(f'Fold {fold}, colonnes manquantes : {sorted(missing)}')
         history = history.apply(pd.to_numeric, errors='raise')
-        if history.empty or history.epoch.duplicated().any() or not np.isfinite(history.to_numpy()).all():
+        # Ultralytics logs NaN validation losses for epochs without any matched
+        # prediction (early training); they are left as gaps in the curves.
+        val_losses = [c for c in history.columns if c.startswith('val/') and c.endswith('_loss')]
+        strict = history.drop(columns=val_losses)
+        if history.empty or history.epoch.duplicated().any() or not np.isfinite(strict.to_numpy()).all():
             raise ValueError(f'Historique vide, doublons ou valeurs non finies : fold {fold}')
+        if np.isinf(history[val_losses].to_numpy()).any():
+            raise ValueError(f'Pertes de validation infinies : fold {fold}')
         if not np.array_equal(history.epoch.to_numpy(), np.arange(1, len(history) + 1)):
             raise ValueError(f'Époques non consécutives : fold {fold}')
         if (history.time.diff().dropna() < 0).any():
@@ -192,6 +198,7 @@ def benchmark_kfold(run_dir, *, folds_dir=None, imgsz=None, confidence_threshold
                     training_curves=dict(common_epochs=common_epochs, mean='unweighted over all folds',
                                          spread='sample standard deviation, ddof=1; not a confidence interval',
                                          interpolation=False, extrapolation=False,
+                                         nan_validation_losses='NaN val/*_loss (no matched prediction) kept as gaps',
                                          checkpoint_epoch='unavailable when stripped; never inferred from metric maxima',
                                          checkpoint_metrics='best.pt train_metrics, final validation'),
                     versions=versions, python=platform.python_version(),
