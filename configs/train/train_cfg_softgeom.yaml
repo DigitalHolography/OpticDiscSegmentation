@@ -2,7 +2,7 @@
 # Trial changes: scale=0.2, translate=0.05
 task: segment
 epochs: 100
-patience: 20
+patience: 0
 imgsz: 512
 batch: 8
 seed: 42

@@ -3,7 +3,7 @@
 # Reload the same initial model weights independently for every fold.
 task: segment
 epochs: 100
-patience: 20
+patience: 0
 imgsz: 512
 batch: 8
 seed: 42
