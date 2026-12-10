@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 
 from .plotting import comparison_figures
+from .report import write_comparison_report
 
 METRICS = {"dice": "Dice", "iou": "IoU"}
 
@@ -72,4 +73,5 @@ def compare_benchmarks(experiments, reference, output, levels=("patient",)):
         deltas[level] = {name: scores[level][name][list(METRICS)] - baseline for name in names if name != reference}
         pd.concat(deltas[level], names=["experiment"]).to_csv(output / f"paired_differences_{level}.csv")
     comparison_figures(scores, deltas, names, reference, levels, METRICS, output)
+    write_comparison_report(output, reference=reference, levels=levels)
     return tables

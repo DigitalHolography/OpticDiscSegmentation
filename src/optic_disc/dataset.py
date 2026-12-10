@@ -1,8 +1,38 @@
+import csv
+from pathlib import Path
+from shutil import copy2
+from tempfile import TemporaryDirectory
+
 import cv2
 import numpy as np
 import pandas as pd
 
 from .metrics import overlap_scores
+
+def prepare_train_dataset(csv_path, train_dir, masks_dir, output_dir):
+    """Prépare un nouveau dataset YOLO à partir des annotations DONE."""
+    output = Path(output_dir)
+    if output.exists():
+        raise FileExistsError(f"Le dataset existe déjà : {output}")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=output.parent) as temp:
+        dataset = Path(temp) / "dataset"
+        images, masks = dataset / "images", dataset / "masks"
+        images.mkdir(parents=True)
+        masks.mkdir()
+        with Path(csv_path).open(encoding="utf-8-sig", newline="") as stream:
+            for row in csv.DictReader(stream):
+                if row["LABEL_STATE"].strip().upper() == "DONE":
+                    name = row["NAME"].strip()
+                    copy2(Path(train_dir) / name, images)
+                    copy2(Path(masks_dir) / f"{Path(name).stem}_mask.png", masks)
+
+        pending, _ = prepare_labels(dataset)
+        (dataset / "labels").mkdir()
+        for label, polygon in pending.items():
+            label.write_text(polygon, encoding="utf-8")
+        dataset.rename(output)
+
 
 def read_binary_png(path):
     raw = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)

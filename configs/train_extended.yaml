@@ -1,0 +1,4 @@
+train: ../data/train_extended/images
+val: ../data/train_extended/images
+names:
+  0: optic_disc

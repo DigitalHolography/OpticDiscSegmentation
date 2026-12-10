@@ -15,6 +15,7 @@ from ultralytics import YOLO
 from .metrics import measure_masks, summarize
 from .paths import ROOT
 from .plotting import distribution_figures, galleries, learning_figures
+from .predictions import select_prediction
 
 
 def _read_histories(run_dir, folds):
@@ -94,18 +95,11 @@ def _predict_validation(run_dir, validations, image_paths, imgsz, confidence_thr
             result = model.predict(source=str(image), imgsz=imgsz, conf=confidence_threshold, device=device,
                                    classes=[0], retina_masks=True, augment=False,
                                    save=False, verbose=False)[0]
-            count = len(result.boxes) if result.boxes is not None else 0
-            confidence = np.nan
-            pred = np.zeros_like(ref)
-            if count:
-                if result.masks is None or len(result.masks.data) != count:
+            _, confidence, count, pred = select_prediction(result, ref.shape)
+            if pred is None:
+                if count:
                     raise ValueError(f'Boîtes et masques incohérents : {name}')
-                index = int(result.boxes.conf.argmax().item())
-                confidence = float(result.boxes.conf[index].item())
-                raw = result.masks.data[index].detach().cpu().numpy()
-                if raw.shape != ref.shape:
-                    raise ValueError(f'Dimensions prédites {raw.shape} != référence {ref.shape} : {name}')
-                pred = raw > 0.5
+                pred = np.zeros_like(ref)
             predicted_masks[name] = pred
             rows.append(dict(NAME=name, PATIENT=info.PATIENT, SIDE=info.SIDE, fold=fold,
                              confidence=confidence, n_predictions=count,

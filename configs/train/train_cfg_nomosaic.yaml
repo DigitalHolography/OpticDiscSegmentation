@@ -1,4 +1,3 @@
-# Baseline: yolo26n_seg_512_seed42_reviewed_v1
 # Trial changes: mosaic=0.0
 task: segment
 epochs: 100
