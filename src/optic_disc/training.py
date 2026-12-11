@@ -12,6 +12,9 @@ import pandas as pd
 import torch
 import yaml
 from ultralytics import YOLO
+from ultralytics.models.yolo.segment import SegmentationTrainer
+from ultralytics.utils import LOCAL_RANK, RANK
+from ultralytics.utils.torch_utils import strip_optimizer, torch_distributed_zero_first
 
 from .paths import ROOT
 
@@ -101,3 +104,24 @@ def preview_predictions(run_dir, *, device=None):
         del inspector
         gc.collect()
         torch.cuda.empty_cache()
+
+
+class NoValidationSegmentationTrainer(SegmentationTrainer):
+    """Entraîne sans aucun passage de validation, y compris à la dernière époque et en fin d'entraînement.
+
+    Les métriques de validation restent à 0 dans results.csv ; best.pt est identique à last.pt.
+    """
+
+    def validate(self):
+        return self.metrics, None
+
+    def final_eval(self):
+        with torch_distributed_zero_first(LOCAL_RANK):
+            if RANK in {-1, 0}:
+                for checkpoint in (self.last, self.best):
+                    if checkpoint.exists():
+                        strip_optimizer(checkpoint)
+        # SegmentMetrics jamais calculé : son affichage plante. model.train() renverra à la place
+        # les métriques d'entraînement enregistrées dans le checkpoint.
+        if self.validator is not None:
+            self.validator.metrics = None

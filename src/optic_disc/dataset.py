@@ -34,6 +34,33 @@ def prepare_train_dataset(csv_path, train_dir, masks_dir, output_dir):
         dataset.rename(output)
 
 
+def remove_empty_masks(dataset_dir, dry_run=False):
+    """Move images whose mask is empty, with that mask, to dataset_dir/excluded/.
+
+    Moving instead of deleting keeps the operation reversible. Returns the names concerned.
+    """
+    dataset = Path(dataset_dir)
+    excluded = dataset / "excluded"
+    removed = []
+    for mask in sorted((dataset / "masks").glob("*_mask.png")):
+        raw = cv2.imread(str(mask), cv2.IMREAD_UNCHANGED)
+        if raw is None:
+            raise ValueError(f"Masque illisible : {mask}")
+        if raw.any():
+            continue
+        image = dataset / "images" / (mask.name.removesuffix("_mask.png") + ".png")
+        removed.append(image.name)
+        if dry_run:
+            continue
+        for path, kind in ((image, "images"), (mask, "masks")):
+            if path.exists():
+                (excluded / kind).mkdir(parents=True, exist_ok=True)
+                path.rename(excluded / kind / path.name)
+    action = "à exclure" if dry_run else "déplacées dans excluded/"
+    print(f"{len(removed)} image(s) à masque vide {action} : {', '.join(removed)}")
+    return removed
+
+
 def read_binary_png(path):
     raw = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
     if raw is None:
