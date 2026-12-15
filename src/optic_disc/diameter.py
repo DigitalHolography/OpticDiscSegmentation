@@ -5,6 +5,16 @@ import numpy as np
 METHODS = {"bbox": "Boîte YOLO", "mask": "Masque", "ellipse": "Ellipse"}
 
 
+def mask_area(mask):
+    """Count foreground pixels in a binary mask."""
+    return int(np.count_nonzero(mask))
+
+
+def equivalent_diameter(area):
+    """Diameter of a circle with the same area."""
+    return float(2 * np.sqrt(area / np.pi))
+
+
 def largest_component(mask):
     count, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
     if count == 1:
