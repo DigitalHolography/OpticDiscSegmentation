@@ -2,11 +2,13 @@
 
 Pour chaque fold, la validation reste fixe et le train est réduit à des sous-ensembles emboîtés de
 patients. Chaque point de la courbe correspond donc à K entraînements, un par fold.
+
+Par défaut, les images d'un sous-ensemble sont répétées dans train.txt jusqu'à la taille du train complet :
+à époques égales, tous les modèles font le même nombre d'itérations, et seul change le nombre d'images uniques.
 """
 import gc
 import json
 import logging
-import math
 import shutil
 import time
 from contextlib import contextmanager
@@ -17,6 +19,7 @@ import numpy as np
 import pandas as pd
 import torch
 import yaml
+from matplotlib.colors import to_rgb
 from matplotlib.ticker import NullLocator
 from ultralytics import YOLO
 from ultralytics.utils import LOGGER
@@ -61,13 +64,9 @@ def nested_subsets(train_table, points, seed):
     return {n: train_table[train_table.PATIENT.isin(patients[:n])].reset_index(drop=True) for n in points}
 
 
-def _schedule(settings, n_images, n_images_full, batch, equal_steps):
-    """Époques, warmup et fin de mosaic ; equal_steps conserve le nombre de batchs du train complet."""
-    epochs = settings.get("epochs", 100)
-    factor = math.ceil(n_images_full / batch) / math.ceil(n_images / batch) if equal_steps else 1
-    return dict(epochs=round(epochs * factor),
-                close_mosaic=round(settings.get("close_mosaic", 10) * factor),
-                warmup_epochs=settings.get("warmup_epochs", 3.0) * factor)
+def repeat_images(table, n_rows):
+    """Répète les images à parts égales (à une près) jusqu'à n_rows lignes."""
+    return table.iloc[np.arange(n_rows) % len(table)].reset_index(drop=True)
 
 
 @contextmanager
@@ -129,19 +128,20 @@ def test(weights, dataset_yaml, table, split, *, imgsz=512, confidence=0.25, dev
     return metrics, per_image
 
 
-def train(initial_weights, config, dataset_yaml, train_table, *, schedule=None, confidence=0.25,
+def train(initial_weights, config, dataset_yaml, train_table, *, eval_yaml=None, confidence=0.25,
           device=0, batch=8, workers=0, cache=False, amp=True):
     """Entraîne depuis les poids initiaux, sans jamais consulter la validation.
 
     Renvoie (last.pt, métriques, tableau par image). Les métriques sont celles de `test` mesurées sur
-    les images d'entraînement, complétées par les pertes de la dernière époque et la durée.
+    les images d'entraînement, complétées par les pertes de la dernière époque et la durée. `eval_yaml`
+    désigne le descripteur sans répétition, si celui de l'entraînement répète des images.
     """
     folder = Path(dataset_yaml).parent
     settings = yaml.safe_load(Path(config).read_text(encoding="utf8"))
     started = time.perf_counter()
     model = YOLO(str(initial_weights))
     model.add_callback("on_train_epoch_end", _print_progress)
-    model.train(data=str(dataset_yaml), cfg=str(config), **(schedule or {}), device=device, batch=batch,
+    model.train(data=str(dataset_yaml), cfg=str(config), device=device, batch=batch,
                 workers=workers, cache=cache, amp=amp, val=False, plots=False,
                 trainer=NoValidationSegmentationTrainer, project=str(folder), name="train", exist_ok=True)
     minutes = (time.perf_counter() - started) / 60
@@ -152,16 +152,19 @@ def train(initial_weights, config, dataset_yaml, train_table, *, schedule=None, 
     history = pd.read_csv(folder / "train" / "results.csv")
     history.columns = history.columns.str.strip()
     last = history.iloc[-1]
-    metrics, per_image = test(weights, dataset_yaml, train_table, "train", imgsz=settings.get("imgsz", 512),
+    metrics, per_image = test(weights, eval_yaml or dataset_yaml, train_table, "train", imgsz=settings.get("imgsz", 512),
                               confidence=confidence, device=device, batch=batch, workers=workers)
     metrics.update(box_loss=float(last["train/box_loss"]), seg_loss=float(last["train/seg_loss"]),
                    cls_loss=float(last["train/cls_loss"]), epochs=len(history), minutes=minutes)
     return weights, metrics, per_image
 
 
-def learning_curve_cv(folds_dir, config, initial_weights, run_dir, points, *, seed=42, equal_steps=False,
+def learning_curve_cv(folds_dir, config, initial_weights, run_dir, points, *, seed=42, repeat=True,
                       confidence=0.25, device=0, batch=8, workers=0, cache=False, amp=True, quiet=True):
     """Entraîne et évalue un modèle par fold et par taille ; `points` est en nombre de patients.
+
+    repeat=True répète les images jusqu'à la taille du train complet (même nombre d'itérations partout) ;
+    repeat=False les présente une seule fois par époque.
 
     Relancer avec le même run_dir et les mêmes réglages reprend aux points manquants. Les résultats,
     une ligne par entraînement, sont écrits dans results.csv et leur moyenne sur les folds dans summary.csv.
@@ -176,7 +179,7 @@ def learning_curve_cv(folds_dir, config, initial_weights, run_dir, points, *, se
     settings = yaml.safe_load(config.read_text(encoding="utf8"))
     # `points` n'est pas comparé : ajouter des tailles à un run existant est permis, les tirages sont emboîtés.
     manifest = dict(model=str(initial_weights), folds_dir=str(folds_dir), settings=settings, seed=seed,
-                    equal_steps=equal_steps, confidence=confidence, batch=batch, amp=amp,
+                    repeat=repeat, confidence=confidence, batch=batch, amp=amp,
                     images={str(f): [t.NAME.tolist(), v.NAME.tolist()] for f, (t, v) in folds.items()})
     manifest_path = run_dir / "environment.json"
     if manifest_path.is_file():
@@ -195,21 +198,23 @@ def learning_curve_cv(folds_dir, config, initial_weights, run_dir, points, *, se
             if not done.is_file():
                 if folder.exists():  # entraînement interrompu
                     shutil.rmtree(folder)
-                dataset_yaml = folder / "dataset.yaml"
+                dataset_yaml, unique_yaml = folder / "dataset.yaml", folder / "dataset_unique.yaml"
+                presented = repeat_images(subset, len(train_table)) if repeat else subset
                 publish({folder / "train.csv": subset.to_csv(index=False),
-                         folder / "train.txt": image_list(subset, ROOT),
+                         folder / "train.txt": image_list(presented, ROOT),
+                         folder / "train_unique.txt": image_list(subset, ROOT),
                          folder / "val.txt": image_list(val_table, ROOT),
-                         dataset_yaml: descriptor(folder)})
-                schedule = _schedule(settings, len(subset), len(train_table), batch, equal_steps)
-                print(f"Fold {fold}/{len(folds)} · {n} patients ({len(subset)} images) · "
-                      f"{schedule['epochs']} époques", flush=True)
+                         dataset_yaml: descriptor(folder),
+                         unique_yaml: descriptor(folder).replace("train.txt", "train_unique.txt")})
+                print(f"Fold {fold}/{len(folds)} · {n} patients ({len(subset)} images uniques) · "
+                      f"{settings.get('epochs', 100)} époques de {len(presented)} images", flush=True)
                 with _quiet(quiet):
                     weights, train_metrics, train_images = train(
                         initial_weights, config, dataset_yaml, subset,
-                        schedule=schedule, cache=cache, amp=amp, **runtime)
+                        eval_yaml=unique_yaml, cache=cache, amp=amp, **runtime)
                     val_metrics, val_images = test(weights, dataset_yaml, val_table, "val",
                                                    imgsz=settings.get("imgsz", 512), **runtime)
-                record = dict(fold=fold, n_patients=n, n_images=len(subset),
+                record = dict(fold=fold, n_patients=n, n_images=len(subset), n_images_per_epoch=len(presented),
                               **{f"train_{k}": v for k, v in train_metrics.items()},
                               **{f"val_{k}": v for k, v in val_metrics.items()})
                 publish({folder / "per_image.csv": pd.concat([train_images, val_images]).to_csv(index=False),
@@ -227,7 +232,7 @@ def learning_curve_cv(folds_dir, config, initial_weights, run_dir, points, *, se
 
 def summarize_curve(results):
     """Moyenne et écart-type entre folds pour chaque taille."""
-    metrics = [c for c in results if c not in {"fold", "n_patients", "n_images"}]
+    metrics = [c for c in results if c not in {"fold", "n_patients", "n_images", "n_images_per_epoch"}]
     grouped = results.groupby("n_patients")
     summary = grouped[metrics].agg(["mean", "std"])
     summary.columns = [f"{metric}_{stat}" for metric, stat in summary.columns]
@@ -236,11 +241,19 @@ def summarize_curve(results):
     return summary.reset_index()
 
 
+def _lighten(color, amount=.55):
+    return tuple(1 - (1 - channel) * (1 - amount) for channel in to_rgb(color))
+
+
+def _save(fig, savename):
+    """Le format suit l'extension (.eps, .pdf, .png…) ; les polices sont incorporées en TrueType."""
+    with plt.rc_context({"ps.fonttype": 42, "pdf.fonttype": 42}):
+        fig.savefig(savename, dpi=180)
+
+
 def _plot_series(ax, summary, column, label, color, marker="o"):
     x = summary.n_images_mean
-    mean, std = summary[f"{column}_mean"], summary[f"{column}_std"].fillna(0)
-    ax.fill_between(x, mean - std, mean + std, color=color, alpha=.12, lw=0)
-    ax.plot(x, mean, color=color, lw=2, marker=marker, ms=7, mec="white", mew=1.2, label=label)
+    ax.plot(x, summary[f"{column}_mean"], color=color, lw=2, marker=marker, ms=7, mec="white", mew=1.2, label=label)
 
 
 def _finish_axes(ax, results, summary, ylabel, title):
@@ -249,13 +262,14 @@ def _finish_axes(ax, results, summary, ylabel, title):
     ax.set_xticks(x, [f"{images:.0f}\n({n})" for images, n in zip(x, summary.n_patients)])
     ax.xaxis.set_minor_locator(NullLocator())
     ax.set(xlabel="Images d'entraînement, moyenne des folds (patients)", ylabel=ylabel,
-           title=f"{title}, {results.fold.nunique()} folds (moyenne ± 1 écart-type)")
-    ax.grid(axis="y", alpha=.2)
+           title=f"{title}, {results.fold.nunique()} folds (moyenne)")
+    ax.grid(axis="y", color="#e6e6e6")  # couleurs opaques : l'EPS ne gère pas la transparence
+    ax.set_axisbelow(True)
     ax.spines[["top", "right"]].set_visible(False)
 
 
 def plot_metrics(results, metrics=tuple(METRICS), split="val", savename=None):
-    """Une courbe par métrique (moyenne des folds ± 1 écart-type) ; split vaut "val" ou "train"."""
+    """Une courbe par métrique (moyenne des folds) ; split vaut "val" ou "train"."""
     unknown = set(metrics) - set(METRICS)
     if unknown:
         raise ValueError(f"Métriques inconnues : {sorted(unknown)}. Choix : {list(METRICS)}")
@@ -267,21 +281,21 @@ def plot_metrics(results, metrics=tuple(METRICS), split="val", savename=None):
     _finish_axes(ax, results, summary, "Score", title)
     fig.legend(frameon=False, loc="outside lower center", ncols=len(metrics))
     if savename is not None:
-        fig.savefig(savename, dpi=180)
+        _save(fig, savename)
     return fig
 
 
 def plot_learning_curve(results, metric="dice", savename=None):
-    """Score d'entraînement et de validation : moyenne des folds, ± 1 écart-type, et chaque fold en points."""
+    """Score d'entraînement et de validation : moyenne des folds, et chaque fold en points."""
     summary = summarize_curve(results)
     fig, ax = plt.subplots(figsize=(8, 5), layout="constrained")
     for split, label, color in (("train", "Entraînement", SERIES[0]), ("val", "Validation", SERIES[1])):
         name = f"{split}_{metric}"
         _plot_series(ax, summary, name, label, color)
         ax.scatter(results.n_patients.map(summary.set_index("n_patients").n_images_mean), results[name],
-                   s=14, color=color, alpha=.45, lw=0)
+                   s=14, color=_lighten(color), lw=0)
     _finish_axes(ax, results, summary, METRICS[metric][0], "Learning curve")
     ax.legend(frameon=False, loc="lower right")
     if savename is not None:
-        fig.savefig(savename, dpi=180)
+        _save(fig, savename)
     return fig
