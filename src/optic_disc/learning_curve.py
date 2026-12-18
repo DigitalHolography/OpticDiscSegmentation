@@ -35,8 +35,8 @@ from .training import NoValidationSegmentationTrainer
 METRICS = {
     "dice": ("Dice", "#257de0", "o"),
     "iou": ("IoU", "#f47230", "s"),
-    "mAP50_95": ("mAP50–95 des masques", "#00b894", "^"),
-    "mAP50": ("mAP50 des masques", "#f2a600", "D"),
+    "mAP50_95": ("Mask mAP50–95", "#00b894", "^"),
+    "mAP50": ("Mask mAP50", "#f2a600", "D"),
 }
 
 
@@ -261,8 +261,8 @@ def _finish_axes(ax, results, summary, ylabel, title):
     ax.set_xscale("log")
     ax.set_xticks(x, [f"{images:.0f}\n({n})" for images, n in zip(x, summary.n_patients)])
     ax.xaxis.set_minor_locator(NullLocator())
-    ax.set(xlabel="Images d'entraînement, moyenne des folds (patients)", ylabel=ylabel,
-           title=f"{title}, {results.fold.nunique()} folds (moyenne)")
+    ax.set(xlabel="Training images, mean over folds (patients)", ylabel=ylabel,
+           title=f"{title}, {results.fold.nunique()} folds (mean)")
     ax.grid(axis="y", color="#e6e6e6")  # couleurs opaques : l'EPS ne gère pas la transparence
     ax.set_axisbelow(True)
     ax.spines[["top", "right"]].set_visible(False)
@@ -277,7 +277,7 @@ def plot_metrics(results, metrics=tuple(METRICS), split="val", savename=None):
     fig, ax = plt.subplots(figsize=(8, 5.4), layout="constrained")
     for metric in metrics:
         _plot_series(ax, summary, f"{split}_{metric}", *METRICS[metric])
-    title = {"val": "Learning curve en validation", "train": "Learning curve sur l'entraînement"}[split]
+    title = {"val": "Validation learning curve", "train": "Training learning curve"}[split]
     _finish_axes(ax, results, summary, "Score", title)
     fig.legend(frameon=False, loc="outside lower center", ncols=len(metrics))
     if savename is not None:
@@ -289,7 +289,7 @@ def plot_learning_curve(results, metric="dice", savename=None):
     """Score d'entraînement et de validation : moyenne des folds, et chaque fold en points."""
     summary = summarize_curve(results)
     fig, ax = plt.subplots(figsize=(8, 5), layout="constrained")
-    for split, label, color in (("train", "Entraînement", SERIES[0]), ("val", "Validation", SERIES[1])):
+    for split, label, color in (("train", "Training", SERIES[0]), ("val", "Validation", SERIES[1])):
         name = f"{split}_{metric}"
         _plot_series(ax, summary, name, label, color)
         ax.scatter(results.n_patients.map(summary.set_index("n_patients").n_images_mean), results[name],
