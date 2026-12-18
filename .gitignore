@@ -228,3 +228,5 @@ __marimo__/
 *.txt
 weights/
 diagnostic_rtx.json
+
+article
