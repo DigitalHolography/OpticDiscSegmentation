@@ -9,6 +9,7 @@ import pandas as pd
 
 from .metrics import overlap_scores
 
+
 def prepare_train_dataset(csv_path, train_dir, masks_dir, output_dir):
     """Prépare un nouveau dataset YOLO à partir des annotations DONE."""
     output = Path(output_dir)
@@ -71,6 +72,7 @@ def read_binary_png(path):
         if (np.array_equal(raw[:, :, 0], raw[:, :, 1])
                 and np.array_equal(raw[:, :, 0], raw[:, :, 2])):
             raw = raw[:, :, 0]
+            
     if raw.ndim != 2:
         raise ValueError(f'Masque attendu en niveaux de gris (2D ou RGB à canaux identiques) : {path}')
     # Same binarization and topology checks as workspace/new_dataset.ipynb.
